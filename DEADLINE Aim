@@ -1,0 +1,543 @@
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace  = game:GetService("Workspace")
+local Input      = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local localPlayer = Players.LocalPlayer
+local camera      = Workspace.CurrentCamera
+local characters  = Workspace:WaitForChild("characters")
+
+local skeletonParts = {
+    head=true, torso=true,
+    right_arm_vis=true, left_arm_vis=true,
+    right_leg_vis=true, left_leg_vis=true
+}
+local connections = {
+    {"head","torso"},
+    {"torso","right_arm_vis"},
+    {"torso","left_arm_vis"},
+    {"torso","right_leg_vis"},
+    {"torso","left_leg_vis"},
+}
+local skeletonDrawings = {}
+
+local espEnabled      = true
+local aimbotEnabled   = false
+local AIMBOT_FOV       = 40
+local SMOOTHING_FACTOR = 0
+local skeletonColor    = Color3.new(1,1,1)
+
+local rgbSliders = {}
+
+local FOV_CIRCLE = Drawing.new("Circle")
+FOV_CIRCLE.Radius       = AIMBOT_FOV
+FOV_CIRCLE.Thickness    = 1.5
+FOV_CIRCLE.Transparency = 1
+FOV_CIRCLE.Color        = Color3.new(1,1,0)
+FOV_CIRCLE.Filled       = false
+FOV_CIRCLE.Visible      = false
+
+local function createLine()
+    local line = Drawing.new("Line")
+    line.Color        = skeletonColor
+    line.Thickness    = 2
+    line.Transparency = 1
+    line.Visible      = true
+    return line
+end
+
+local function createESP(char)
+    if char.Name == localPlayer.Name or skeletonDrawings[char.Name] then
+        return
+    end
+    skeletonDrawings[char.Name] = {}
+    for _ = 1, #connections do
+        table.insert(skeletonDrawings[char.Name], createLine())
+    end
+end
+
+local function removeESP(name)
+    local draws = skeletonDrawings[name]
+    if draws then
+        for _, l in ipairs(draws) do
+            l:Remove()
+        end
+        skeletonDrawings[name] = nil
+    end
+end
+
+RunService.RenderStepped:Connect(function()
+    if not espEnabled then
+        for _, draws in pairs(skeletonDrawings) do
+            for _, l in ipairs(draws) do
+                l.Visible = false
+            end
+        end
+        return
+    end
+
+    for _, char in ipairs(characters:GetChildren()) do
+        if char.Name ~= localPlayer.Name then
+            local plr = Players:GetPlayerFromCharacter(char)
+            if not plr or plr.Team ~= localPlayer.Team then
+                if not skeletonDrawings[char.Name] then
+                    createESP(char)
+                end
+                local pos = {}
+                for partName in pairs(skeletonParts) do
+                    local p = char:FindFirstChild(partName)
+                    if p and p:IsA("BasePart") then
+                        local sp, on = camera:WorldToViewportPoint(p.Position)
+                        if on then
+                            pos[partName] = Vector2.new(sp.X, sp.Y)
+                        end
+                    end
+                end
+                for i, conn in ipairs(connections) do
+                    local p1 = pos[conn[1]]
+                    local p2 = pos[conn[2]]
+                    local line = skeletonDrawings[char.Name][i]
+                    if p1 and p2 then
+                        line.Color   = skeletonColor
+                        line.From, line.To, line.Visible = p1, p2, true
+                    else
+                        line.Visible = false
+                    end
+                end
+            end
+        end
+    end
+end)
+
+characters.ChildAdded:Connect(function(c)
+    task.wait(.1)
+    createESP(c)
+end)
+characters.ChildRemoved:Connect(function(c)
+    removeESP(c.Name)
+end)
+localPlayer.AncestryChanged:Connect(function(_, p)
+    if not p then
+        for name in pairs(skeletonDrawings) do
+            removeESP(name)
+        end
+    end
+end)
+
+local function getClosest()
+    local best, dist = nil, AIMBOT_FOV + 1
+    for _, char in ipairs(characters:GetChildren()) do
+        if char.Name ~= localPlayer.Name then
+            local plr = Players:GetPlayerFromCharacter(char)
+            if not plr or plr.Team ~= localPlayer.Team then
+                local head = char:FindFirstChild("head")
+                if head and head:IsA("BasePart") then
+                    local sp, on = camera:WorldToViewportPoint(head.Position)
+                    if on then
+                        local mpos = Input:GetMouseLocation()
+                        local d = (Vector2.new(sp.X, sp.Y) - mpos).Magnitude
+                        if d < dist then
+                            dist, best = d, head
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function aimAt(target)
+    if not target then return end
+    local sp, on = camera:WorldToViewportPoint(target.Position)
+    if not on then return end
+    local mpos = Input:GetMouseLocation()
+    local delta = Vector2.new(sp.X, sp.Y) - mpos
+    local move  = delta * (1 - SMOOTHING_FACTOR)
+    mousemoverel(move.X, move.Y)
+end
+
+RunService.RenderStepped:Connect(function()
+    FOV_CIRCLE.Position = Input:GetMouseLocation()
+    FOV_CIRCLE.Visible  = aimbotEnabled
+    if aimbotEnabled and
+       Input:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+        local tgt = getClosest()
+        if tgt then
+            aimAt(tgt)
+        end
+    end
+end)
+
+local gui = Instance.new("ScreenGui", game:GetService("CoreGui"))
+gui.Name         = "PhantomGUI"
+gui.ResetOnSpawn = false
+
+local mainContainer = Instance.new("Frame")
+mainContainer.Size  = UDim2.new(0, 300, 0, espEnabled and 480 or 320)
+mainContainer.Position = UDim2.new(0.4, 0, 0.3, 0)
+mainContainer.BackgroundColor3 = Color3.new(0.08, 0.08, 0.12)
+mainContainer.BorderSizePixel = 0
+mainContainer.Active = true
+mainContainer.Parent = gui
+
+local gradient = Instance.new("UIGradient")
+gradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.new(0.12, 0.12, 0.18)),
+    ColorSequenceKeypoint.new(1, Color3.new(0.08, 0.08, 0.12))
+})
+gradient.Rotation = 45
+gradient.Parent = mainContainer
+
+local shadow = Instance.new("ImageLabel")
+shadow.Size = UDim2.new(1, 20, 1, 20)
+shadow.Position = UDim2.new(0, -10, 0, -10)
+shadow.BackgroundTransparency = 1
+shadow.Image = "rbxassetid://1316045217"
+shadow.ImageColor3 = Color3.new(0, 0, 0)
+shadow.ImageTransparency = 0.6
+shadow.Parent = mainContainer
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = mainContainer
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 50)
+header.BackgroundColor3 = Color3.new(0.15, 0.15, 0.22)
+header.BorderSizePixel = 0
+header.Parent = mainContainer
+
+local headerCorner = Instance.new("UICorner")
+headerCorner.CornerRadius = UDim.new(0, 12)
+headerCorner.Parent = header
+
+local headerGradient = Instance.new("UIGradient")
+headerGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.new(0.2, 0.2, 0.3)),
+    ColorSequenceKeypoint.new(1, Color3.new(0.15, 0.15, 0.22))
+})
+headerGradient.Rotation = 45
+headerGradient.Parent = header
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 1, 0)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 20
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Text = "Phantom Cheat"
+title.Parent = header
+
+local icon = Instance.new("TextLabel")
+icon.Size = UDim2.new(0, 30, 0, 30)
+icon.Position = UDim2.new(0, 15, 0.5, -15)
+icon.BackgroundTransparency = 1
+icon.Font = Enum.Font.GothamBold
+icon.TextSize = 24
+icon.TextColor3 = Color3.new(0.4, 0.8, 1)
+icon.Text = "👻"
+icon.Parent = header
+
+title.Position = UDim2.new(0, 55, 0, 0)
+
+local dragging, dragInput, dragStart, startPos
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = mainContainer.Position
+        
+        local tween = TweenService:Create(header, TweenInfo.new(0.1), {
+            BackgroundColor3 = Color3.new(0.25, 0.25, 0.35)
+        })
+        tween:Play()
+        
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+                local tween = TweenService:Create(header, TweenInfo.new(0.1), {
+                    BackgroundColor3 = Color3.new(0.15, 0.15, 0.22)
+                })
+                tween:Play()
+            end
+        end)
+    end
+end)
+
+header.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+Input.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+        mainContainer.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + delta.X,
+            startPos.Y.Scale, startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+local function createButton(text, y, color, callback)
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(0, 280, 0, 40)
+    button.Position = UDim2.new(0, 10, 0, y)
+    button.BackgroundColor3 = color
+    button.Font = Enum.Font.GothamBold
+    button.TextSize = 16
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Text = text
+    button.BorderSizePixel = 0
+    button.Parent = mainContainer
+    
+    local buttonCorner = Instance.new("UICorner")
+    buttonCorner.CornerRadius = UDim.new(0, 8)
+    buttonCorner.Parent = button
+    
+    local buttonGradient = Instance.new("UIGradient")
+    buttonGradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, color),
+        ColorSequenceKeypoint.new(1, Color3.new(color.R * 0.8, color.G * 0.8, color.B * 0.8))
+    })
+    buttonGradient.Rotation = 45
+    buttonGradient.Parent = button
+    
+    local buttonShadow = Instance.new("ImageLabel")
+    buttonShadow.Size = UDim2.new(1, 8, 1, 8)
+    buttonShadow.Position = UDim2.new(0, -4, 0, -4)
+    buttonShadow.BackgroundTransparency = 1
+    buttonShadow.Image = "rbxassetid://1316045217"
+    buttonShadow.ImageColor3 = Color3.new(0, 0, 0)
+    buttonShadow.ImageTransparency = 0.4
+    buttonShadow.ZIndex = button.ZIndex - 1
+    buttonShadow.Parent = button
+    
+    button.MouseEnter:Connect(function()
+        local tween = TweenService:Create(button, TweenInfo.new(0.2), {
+            Size = UDim2.new(0, 285, 0, 42),
+            Position = UDim2.new(0, 7.5, 0, y - 1)
+        })
+        tween:Play()
+    end)
+    
+    button.MouseLeave:Connect(function()
+        local tween = TweenService:Create(button, TweenInfo.new(0.2), {
+            Size = UDim2.new(0, 280, 0, 40),
+            Position = UDim2.new(0, 10, 0, y)
+        })
+        tween:Play()
+    end)
+    
+    button.MouseButton1Click:Connect(function()
+        local originalSize = button.Size
+        local originalPos = button.Position
+        
+        local tween1 = TweenService:Create(button, TweenInfo.new(0.1), {
+            Size = UDim2.new(0, 275, 0, 38),
+            Position = UDim2.new(0, 12.5, 0, y + 1)
+        })
+        tween1:Play()
+        
+        tween1.Completed:Connect(function()
+            local tween2 = TweenService:Create(button, TweenInfo.new(0.1), {
+                Size = originalSize,
+                Position = originalPos
+            })
+            tween2:Play()
+        end)
+        
+        callback()
+    end)
+    
+    return button
+end
+
+local function createSlider(formatText, y, minV, maxV, initV, color, callback)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(0, 280, 0, 50)
+    container.Position = UDim2.new(0, 10, 0, y)
+    container.BackgroundTransparency = 1
+    container.Parent = mainContainer
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 20)
+    label.Position = UDim2.new(0, 0, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 14
+    label.TextColor3 = color
+    label.Text = formatText:format(initV)
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = container
+    
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, 0, 0, 8)
+    track.Position = UDim2.new(0, 0, 0, 25)
+    track.BackgroundColor3 = Color3.new(0.2, 0.2, 0.25)
+    track.BorderSizePixel = 0
+    track.Parent = container
+    
+    local trackCorner = Instance.new("UICorner")
+    trackCorner.CornerRadius = UDim.new(0, 4)
+    trackCorner.Parent = track
+    
+    local progress = Instance.new("Frame")
+    progress.Size = UDim2.new((initV-minV)/(maxV-minV), 0, 1, 0)
+    progress.Position = UDim2.new(0, 0, 0, 0)
+    progress.BackgroundColor3 = color
+    progress.BorderSizePixel = 0
+    progress.Parent = track
+    
+    local progressCorner = Instance.new("UICorner")
+    progressCorner.CornerRadius = UDim.new(0, 4)
+    progressCorner.Parent = progress
+    
+    local progressGradient = Instance.new("UIGradient")
+    progressGradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, color),
+        ColorSequenceKeypoint.new(1, Color3.new(color.R * 0.7, color.G * 0.7, color.B * 0.7))
+    })
+    progressGradient.Rotation = 45
+    progressGradient.Parent = progress
+    
+    local thumb = Instance.new("Frame")
+    thumb.Size = UDim2.new(0, 16, 0, 16)
+    thumb.Position = UDim2.new((initV-minV)/(maxV-minV), -8, 0.5, -8)
+    thumb.BackgroundColor3 = Color3.new(1, 1, 1)
+    thumb.BorderSizePixel = 0
+    thumb.Parent = track
+    
+    local thumbCorner = Instance.new("UICorner")
+    thumbCorner.CornerRadius = UDim.new(0, 8)
+    thumbCorner.Parent = thumb
+    
+    local thumbShadow = Instance.new("ImageLabel")
+    thumbShadow.Size = UDim2.new(1, 4, 1, 4)
+    thumbShadow.Position = UDim2.new(0, -2, 0, -2)
+    thumbShadow.BackgroundTransparency = 1
+    thumbShadow.Image = "rbxassetid://1316045217"
+    thumbShadow.ImageColor3 = Color3.new(0, 0, 0)
+    thumbShadow.ImageTransparency = 0.3
+    thumbShadow.ZIndex = thumb.ZIndex - 1
+    thumbShadow.Parent = thumb
+    
+    local dragging = false
+    local function update(input)
+        local x = math.clamp(input.Position.X - track.AbsolutePosition.X, 0, track.AbsoluteSize.X)
+        local pct = x / track.AbsoluteSize.X
+        local val = minV + (maxV-minV)*pct
+        
+        local tween = TweenService:Create(progress, TweenInfo.new(0.1), {
+            Size = UDim2.new(pct, 0, 1, 0)
+        })
+        tween:Play()
+        
+        local thumbTween = TweenService:Create(thumb, TweenInfo.new(0.1), {
+            Position = UDim2.new(pct, -8, 0.5, -8)
+        })
+        thumbTween:Play()
+        
+        label.Text = formatText:format(val)
+        callback(val)
+    end
+    
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            update(input)
+        end
+    end)
+    
+    track.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            update(input)
+        end
+    end)
+    
+    Input.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    
+    return { label = label, track = track, container = container }
+end
+
+rgbSliders.r = createSlider("R: %.2f", 160, 0, 1, 1, Color3.new(1,0,0), function(v)
+    skeletonColor = Color3.new(v, skeletonColor.G, skeletonColor.B)
+end)
+rgbSliders.g = createSlider("G: %.2f", 220, 0, 1, 1, Color3.new(0,1,0), function(v)
+    skeletonColor = Color3.new(skeletonColor.R, v, skeletonColor.B)
+end)
+rgbSliders.b = createSlider("B: %.2f", 280, 0, 1, 1, Color3.new(0,0,1), function(v)
+    skeletonColor = Color3.new(skeletonColor.R, skeletonColor.G, v)
+end)
+
+for _, s in pairs(rgbSliders) do
+    s.container.Visible = espEnabled
+end
+
+local fovSlider = createSlider("FOV: %d", 340, 10, 200, AIMBOT_FOV, Color3.new(1,1,0), function(v)
+    AIMBOT_FOV = v
+    FOV_CIRCLE.Radius = v
+end)
+
+local smoothSlider = createSlider("Smoothing: %.2f", 400, 0, 1, SMOOTHING_FACTOR, Color3.new(0,1,1), function(v)
+    SMOOTHING_FACTOR = v
+end)
+
+local espBtn = createButton("Disable ESP", 60, Color3.new(0.2, 0.6, 0.2), function()
+    espEnabled = not espEnabled
+    
+    local targetSize = espEnabled and UDim2.new(0, 300, 0, 480) or UDim2.new(0, 300, 0, 320)
+    local tween = TweenService:Create(mainContainer, TweenInfo.new(0.3), {
+        Size = targetSize
+    })
+    tween:Play()
+    
+    for _, s in pairs(rgbSliders) do
+        s.container.Visible = espEnabled
+    end
+    
+    local fovY = espEnabled and 340 or 160
+    local smoothY = espEnabled and 400 or 220
+    
+    local fovTween = TweenService:Create(fovSlider.container, TweenInfo.new(0.3), {
+        Position = UDim2.new(0, 10, 0, fovY)
+    })
+    fovTween:Play()
+    
+    local smoothTween = TweenService:Create(smoothSlider.container, TweenInfo.new(0.3), {
+        Position = UDim2.new(0, 10, 0, smoothY)
+    })
+    smoothTween:Play()
+    
+    espBtn.Text = espEnabled and "Disable ESP" or "Enable ESP"
+end)
+
+local aimBtn = createButton("Enable Aimbot", 110, Color3.new(0.4, 0.2, 0.6), function()
+    aimbotEnabled = not aimbotEnabled
+    aimBtn.Text = aimbotEnabled and "Disable Aimbot" or "Enable Aimbot"
+end)
+
+createButton("Close GUI", 160, Color3.new(0.8, 0.2, 0.2), function()
+    local tween = TweenService:Create(mainContainer, TweenInfo.new(0.3), {
+        Size = UDim2.new(0, 0, 0, 0),
+        Position = UDim2.new(0.5, 0, 0.5, 0)
+    })
+    tween:Play()
+    
+    tween.Completed:Connect(function()
+        espEnabled = false
+        aimbotEnabled = false
+        FOV_CIRCLE.Visible = false
+        for name in pairs(skeletonDrawings) do
+            removeESP(name)
+        end
+        gui:Destroy()
+    end)
+end)
